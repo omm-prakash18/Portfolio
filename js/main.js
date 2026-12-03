@@ -1,347 +1,335 @@
 // ============================================
-// PORTFOLIO - MAIN JAVASCRIPT (OPTIMIZED)
+// PORTFOLIO - MAIN JAVASCRIPT
 // ============================================
 
-document.addEventListener('DOMContentLoaded', () => {
+(() => {
+    'use strict';
 
-    // ---------- LOADER ----------
-    const loader = document.getElementById('loader');
-    window.addEventListener('load', () => {
-        if (loader) {
-            loader.classList.add('hidden');
-            setTimeout(() => loader.remove(), 500); 
-        }
-        document.body.style.overflow = 'auto';
-        initAnimations();
-    });
+    const root = document.documentElement;
+    const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const prefersReducedMotion = () => reducedMotionQuery.matches;
+    const finePointer = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+
+    const storage = {
+        get(key) { try { return localStorage.getItem(key); } catch { return null; } },
+        set(key, value) { try { localStorage.setItem(key, value); } catch { /* private mode etc. */ } },
+    };
 
     // ---------- THEME TOGGLE ----------
+    // The initial theme is applied by the inline script in <head> (no flash).
     const themeToggle = document.getElementById('themeToggle');
-    const savedTheme = localStorage.getItem('theme') || 'dark'; // Defaulting to dark looks better with WebGL
 
-    document.documentElement.setAttribute('data-theme', savedTheme);
-    updateThemeIcon(savedTheme);
+    function applyTheme(theme) {
+        root.setAttribute('data-theme', theme);
+        if (!themeToggle) return;
+        const next = theme === 'dark' ? 'light' : 'dark';
+        themeToggle.setAttribute('aria-label', `Switch to ${next} theme`);
+        themeToggle.querySelector('i').className = theme === 'dark' ? 'fas fa-sun' : 'fas fa-moon';
+    }
+    applyTheme(root.getAttribute('data-theme') === 'light' ? 'light' : 'dark');
 
-    themeToggle.addEventListener('click', () => {
-        const current = document.documentElement.getAttribute('data-theme');
-        const next = current === 'dark' ? 'light' : 'dark';
-        document.documentElement.setAttribute('data-theme', next);
-        localStorage.setItem('theme', next);
-        updateThemeIcon(next);
+    themeToggle?.addEventListener('click', () => {
+        const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+        applyTheme(next);
+        storage.set('theme', next);
     });
 
-    function updateThemeIcon(theme) {
-        const icon = themeToggle.querySelector('i');
-        icon.className = theme === 'dark' ? 'fas fa-sun' : 'fas fa-moon';
-    }
+    // Follow OS theme changes as long as the visitor hasn't picked one explicitly.
+    window.matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', (e) => {
+        if (!storage.get('theme')) applyTheme(e.matches ? 'light' : 'dark');
+    });
 
     // ---------- BLUEPRINT SHADER GRID (WEBGL) ----------
-    const shaderCanvas = document.getElementById('blueprintShaderGrid');
-    if (shaderCanvas) {
-        const gl = shaderCanvas.getContext('webgl');
-        if (gl) {
-            const vertexShaderSource = `
-                attribute vec2 position;
-                void main() {
-                    gl_Position = vec4(position, 0.0, 1.0);
-                }
-            `;
-            const fragmentShaderSource = `
-                precision mediump float;
-                uniform vec2 u_resolution;
-                uniform float u_time;
-                uniform vec3 u_color;
-                uniform vec3 u_glow;
+    initShader(document.getElementById('blueprintShaderGrid'));
 
-                void main() {
-                    vec2 uv = gl_FragCoord.xy / u_resolution.xy;
-                    vec2 pos = gl_FragCoord.xy;
-                    
-                    float gridAlpha = 0.0;
-                    float size = 40.0; 
-                    
-                    vec2 offset = vec2(u_time * 15.0, u_time * 15.0);
-                    vec2 gridPos = mod(pos + offset, size);
-                    
-                    if (gridPos.x < 1.0 || gridPos.y < 1.0) {
-                        gridAlpha = 0.15; 
-                    }
-                    
-                    vec2 majorGridPos = mod(pos + offset, size * 5.0);
-                    if (majorGridPos.x < 1.5 || majorGridPos.y < 1.5) {
-                        gridAlpha = 0.4;
-                    }
+    function initShader(canvas) {
+        if (!canvas) return;
+        const gl = canvas.getContext('webgl', { premultipliedAlpha: false, antialias: false });
+        if (!gl) return; // no WebGL: the plain background is fine
 
-                    float scanner = sin(uv.y * 10.0 - u_time * 2.0) * 0.5 + 0.5;
-                    scanner = pow(scanner, 10.0) * 0.5;
+        const vertexSrc = `
+            attribute vec2 position;
+            void main() { gl_Position = vec4(position, 0.0, 1.0); }
+        `;
+        const fragmentSrc = `
+            precision mediump float;
+            uniform vec2 u_resolution;
+            uniform float u_time;
+            uniform float u_scale;
+            uniform vec3 u_color;
+            uniform vec3 u_glow;
 
-                    gridAlpha = min(1.0, gridAlpha + (scanner * 0.8 * step(0.1, gridAlpha)));
+            void main() {
+                vec2 uv = gl_FragCoord.xy / u_resolution.xy;
+                vec2 pos = gl_FragCoord.xy / u_scale;
+                float gridAlpha = 0.0;
+                float size = 40.0;
+                vec2 offset = vec2(u_time * 15.0);
+                vec2 gridPos = mod(pos + offset, size);
+                if (gridPos.x < 1.0 || gridPos.y < 1.0) gridAlpha = 0.15;
+                vec2 majorGridPos = mod(pos + offset, size * 5.0);
+                if (majorGridPos.x < 1.5 || majorGridPos.y < 1.5) gridAlpha = 0.4;
 
-                    vec3 finalColor = mix(u_color, u_glow, scanner * step(0.1, gridAlpha));
-                    
-                    float dist = distance(uv, vec2(0.5, 0.5));
-                    float mask = smoothstep(0.9, 0.1, dist);
-
-                    gl_FragColor = vec4(finalColor, gridAlpha * mask);
-                }
-            `;
-
-            function compileShader(gl, source, type) {
-                const shader = gl.createShader(type);
-                gl.shaderSource(shader, source);
-                gl.compileShader(shader);
-                return shader;
+                float scanner = sin(uv.y * 10.0 - u_time * 2.0) * 0.5 + 0.5;
+                scanner = pow(scanner, 10.0) * 0.5;
+                gridAlpha = min(1.0, gridAlpha + (scanner * 0.8 * step(0.1, gridAlpha)));
+                vec3 finalColor = mix(u_color, u_glow, scanner * step(0.1, gridAlpha));
+                float mask = smoothstep(0.9, 0.1, distance(uv, vec2(0.5)));
+                gl_FragColor = vec4(finalColor, gridAlpha * mask);
             }
+        `;
 
-            const vertexShader = compileShader(gl, vertexShaderSource, gl.VERTEX_SHADER);
-            const fragmentShader = compileShader(gl, fragmentShaderSource, gl.FRAGMENT_SHADER);
-
-            const program = gl.createProgram();
-            gl.attachShader(program, vertexShader);
-            gl.attachShader(program, fragmentShader);
-            gl.linkProgram(program);
-            gl.useProgram(program);
-
-            const positionLocation = gl.getAttribLocation(program, "position");
-            const positionBuffer = gl.createBuffer();
-            gl.bindBuffer(gl.ARRAY_BUFFER, positionBuffer);
-            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
-                -1.0, -1.0,  1.0, -1.0, -1.0,  1.0,
-                -1.0,  1.0,  1.0, -1.0,  1.0,  1.0
-            ]), gl.STATIC_DRAW);
-
-            gl.enableVertexAttribArray(positionLocation);
-            gl.vertexAttribPointer(positionLocation, 2, gl.FLOAT, false, 0, 0);
-
-            const resolutionLocation = gl.getUniformLocation(program, "u_resolution");
-            const timeLocation = gl.getUniformLocation(program, "u_time");
-            const colorLocation = gl.getUniformLocation(program, "u_color");
-            const glowLocation = gl.getUniformLocation(program, "u_glow");
-
-            let startTime = Date.now();
-
-            function resizeCanvas() {
-                shaderCanvas.width = window.innerWidth;
-                shaderCanvas.height = window.innerHeight;
-                gl.viewport(0, 0, shaderCanvas.width, shaderCanvas.height);
+        function compile(src, type) {
+            const shader = gl.createShader(type);
+            gl.shaderSource(shader, src);
+            gl.compileShader(shader);
+            if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+                console.warn('Shader compile failed:', gl.getShaderInfoLog(shader));
+                return null;
             }
-            window.addEventListener('resize', resizeCanvas);
-            resizeCanvas();
-
-            function renderShader() {
-                const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-                
-                if (document.hidden || prefersReducedMotion) {
-                    if (!prefersReducedMotion) {
-                        requestAnimationFrame(renderShader);
-                    }
-                    return;
-                }
-
-                const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
-                
-                if (isDark) {
-                    gl.uniform3f(colorLocation, 124/255, 115/255, 255/255); 
-                    gl.uniform3f(glowLocation, 94/255, 221/255, 212/255);  
-                } else {
-                    gl.uniform3f(colorLocation, 108/255, 99/255, 255/255);
-                    gl.uniform3f(glowLocation, 78/255, 205/255, 196/255);
-                }
-
-                gl.uniform2f(resolutionLocation, shaderCanvas.width, shaderCanvas.height);
-                gl.uniform1f(timeLocation, (Date.now() - startTime) / 1000);
-
-                gl.enable(gl.BLEND);
-                gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-                gl.clearColor(0, 0, 0, 0); 
-                gl.clear(gl.COLOR_BUFFER_BIT);
-
-                gl.drawArrays(gl.TRIANGLES, 0, 6);
-
-                if (window.innerWidth < 768) {
-                    setTimeout(() => requestAnimationFrame(renderShader), 100); 
-                } else {
-                    requestAnimationFrame(renderShader);
-                }
-            }
-            renderShader();
-        } else {
-            console.warn("WebGL not supported, falling back to empty background.");
+            return shader;
         }
+
+        const vs = compile(vertexSrc, gl.VERTEX_SHADER);
+        const fs = compile(fragmentSrc, gl.FRAGMENT_SHADER);
+        if (!vs || !fs) return;
+        const program = gl.createProgram();
+        gl.attachShader(program, vs);
+        gl.attachShader(program, fs);
+        gl.linkProgram(program);
+        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return;
+        gl.useProgram(program);
+
+        const buffer = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]), gl.STATIC_DRAW);
+        const positionLocation = gl.getAttribLocation(program, 'position');
+        gl.enableVertexAttribArray(positionLocation);
+        gl.vertexAttribPointer(positionLocation, 2, gl.FLOAT, false, 0, 0);
+
+        const u = {
+            resolution: gl.getUniformLocation(program, 'u_resolution'),
+            time: gl.getUniformLocation(program, 'u_time'),
+            scale: gl.getUniformLocation(program, 'u_scale'),
+            color: gl.getUniformLocation(program, 'u_color'),
+            glow: gl.getUniformLocation(program, 'u_glow'),
+        };
+
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        gl.clearColor(0, 0, 0, 0);
+
+        const startTime = performance.now();
+        let rafId = null;
+        let lastFrame = 0;
+
+        function resize() {
+            // Cap the pixel ratio: the grid doesn't need retina resolution and this keeps the GPU cool.
+            const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+            canvas.width = Math.round(window.innerWidth * dpr);
+            canvas.height = Math.round(window.innerHeight * dpr);
+            gl.viewport(0, 0, canvas.width, canvas.height);
+            gl.uniform1f(u.scale, dpr);
+            if (!rafId) draw(performance.now());
+        }
+
+        function draw(now) {
+            const dark = root.getAttribute('data-theme') === 'dark';
+            if (dark) {
+                gl.uniform3f(u.color, 124 / 255, 115 / 255, 255 / 255);
+                gl.uniform3f(u.glow, 94 / 255, 221 / 255, 212 / 255);
+            } else {
+                gl.uniform3f(u.color, 3 / 255, 105 / 255, 161 / 255);
+                gl.uniform3f(u.glow, 20 / 255, 184 / 255, 166 / 255);
+            }
+            gl.uniform2f(u.resolution, canvas.width, canvas.height);
+            gl.uniform1f(u.time, prefersReducedMotion() ? 0 : (now - startTime) / 1000);
+            gl.clear(gl.COLOR_BUFFER_BIT);
+            gl.drawArrays(gl.TRIANGLES, 0, 6);
+        }
+
+        function loop(now) {
+            rafId = null;
+            if (document.hidden || prefersReducedMotion()) return;
+            // ~30fps on small screens to save battery, full rate elsewhere.
+            const minInterval = window.innerWidth < 768 ? 33 : 0;
+            if (now - lastFrame >= minInterval) {
+                draw(now);
+                lastFrame = now;
+            }
+            rafId = requestAnimationFrame(loop);
+        }
+
+        function start() {
+            if (!rafId && !document.hidden && !prefersReducedMotion()) rafId = requestAnimationFrame(loop);
+        }
+
+        window.addEventListener('resize', resize);
+        document.addEventListener('visibilitychange', start);
+        reducedMotionQuery.addEventListener?.('change', () => { draw(performance.now()); start(); });
+        // Redraw immediately on theme change so the static frame (reduced motion) matches too.
+        new MutationObserver(() => draw(performance.now())).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+
+        resize();
+        draw(performance.now());
+        start();
     }
 
-    // ---------- HIGH PERFORMANCE CURSOR FOLLOWER & 3D TILT ----------
+    // ---------- CURSOR FOLLOWER & CARD HOVER EFFECTS (fine pointers only) ----------
     const cursor = document.getElementById('cursorFollower');
-    const tiltCards = document.querySelectorAll('.project-item, .skill-card, .learning-card, .timeline-content');
-    
-    // Use requestAnimationFrame for buttery smooth mouse tracking
-    let isMouseMoving = false;
-    let mouseX = 0;
-    let mouseY = 0;
-    let hoveredCard = null;
-
-    if (window.matchMedia("(hover: hover) and (pointer: fine)").matches) {
-        
+    if (finePointer && cursor) {
+        let mouseX = 0, mouseY = 0, pending = false;
         document.addEventListener('mousemove', (e) => {
             mouseX = e.clientX;
             mouseY = e.clientY;
-
-            if (!isMouseMoving) {
-                requestAnimationFrame(updateMouseEffects);
-                isMouseMoving = true;
+            if (!pending) {
+                pending = true;
+                requestAnimationFrame(() => {
+                    cursor.classList.add('active');
+                    cursor.style.left = `${mouseX}px`;
+                    cursor.style.top = `${mouseY}px`;
+                    pending = false;
+                });
             }
-        });
-
-        tiltCards.forEach(card => {
-            card.addEventListener('mouseenter', () => hoveredCard = card);
-            card.addEventListener('mouseleave', () => {
-                hoveredCard = null;
-                card.style.transform = 'perspective(1000px) rotateX(0deg) rotateY(0deg) scale3d(1, 1, 1)';
-            });
+        }, { passive: true });
+        document.addEventListener('mouseleave', () => cursor.classList.remove('active'));
+        document.addEventListener('mouseover', (e) => {
+            cursor.classList.toggle('is-hovering', !!e.target.closest('a, button, input, textarea, .skill-card, .project-card, .learning-card'));
         });
     }
 
-    function updateMouseEffects() {
-        // 1. Update Cursor
-        if (cursor) {
-            cursor.classList.add('active');
-            cursor.style.left = `${mouseX}px`;
-            cursor.style.top = `${mouseY}px`;
-        }
-
-        // 2. Update 3D Tilt (only processes if hovering a card)
-        if (hoveredCard) {
-            const rect = hoveredCard.getBoundingClientRect();
-            const x = mouseX - rect.left; 
-            const y = mouseY - rect.top;  
-            
-            const centerX = rect.width / 2;
-            const centerY = rect.height / 2;
-            
-            const rotateX = ((y - centerY) / centerY) * -6; 
-            const rotateY = ((x - centerX) / centerX) * 6;
-            
-            hoveredCard.style.transform = `perspective(1000px) rotateX(${rotateX}deg) rotateY(${rotateY}deg) scale3d(1.02, 1.02, 1.02)`;
-        }
-
-        isMouseMoving = false;
-    }
-
-    // Custom Cursor hover states
-    document.querySelectorAll('a, button, input, textarea, .skill-card, .project-card, .learning-card').forEach(el => {
-        el.addEventListener('mouseenter', () => {
-            if(cursor) {
-                cursor.style.transform = 'translate(-50%, -50%) scale(1.8)';
-                cursor.style.opacity = '0.2';
-                cursor.style.borderWidth = '1px';
-            }
-        });
-        el.addEventListener('mouseleave', () => {
-            if(cursor) {
-                cursor.style.transform = 'translate(-50%, -50%) scale(1)';
-                cursor.style.opacity = '0.6';
-                cursor.style.borderWidth = '2px';
-            }
+    // Spotlight glow on project cards follows the pointer.
+    document.querySelectorAll('.project-card').forEach((card) => {
+        card.addEventListener('pointermove', (e) => {
+            const rect = card.getBoundingClientRect();
+            card.style.setProperty('--mx', `${e.clientX - rect.left}px`);
+            card.style.setProperty('--my', `${e.clientY - rect.top}px`);
         });
     });
 
-    // ---------- OPTIMIZED SCROLL EVENTS ----------
+    // ---------- NAVIGATION ----------
     const navbar = document.getElementById('navbar');
     const hamburger = document.getElementById('hamburger');
     const navMenu = document.getElementById('navMenu');
-    const sections = document.querySelectorAll('section[id]');
-    const navLinks = document.querySelectorAll('.nav-link');
-    const backToTop = document.getElementById('backToTop');
-    const timelineProgress = document.getElementById('timelineProgress');
-    const timeline = document.querySelector('.timeline');
-    
-    let isScrolling = false;
-    let lastScrollY = window.scrollY;
+    const navBackdrop = document.getElementById('navBackdrop');
+    const navLinks = [...document.querySelectorAll('.nav-link')];
+    const sections = navLinks
+        .map((link) => document.getElementById(link.dataset.section))
+        .filter(Boolean);
 
-    window.addEventListener('scroll', () => {
-        if (!isScrolling) {
-            requestAnimationFrame(handleScrollUpdates);
-            isScrolling = true;
+    function setMenu(open, { returnFocus = false } = {}) {
+        if (!hamburger || !navMenu) return;
+        hamburger.classList.toggle('active', open);
+        navMenu.classList.toggle('active', open);
+        hamburger.setAttribute('aria-expanded', String(open));
+        hamburger.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
+        document.body.classList.toggle('menu-open', open);
+        if (navBackdrop) navBackdrop.hidden = !open;
+        if (open) {
+            navbar.classList.remove('nav-hidden');
+            navMenu.querySelector('a')?.focus({ preventScroll: true });
+        } else if (returnFocus) {
+            hamburger.focus();
         }
+    }
+    const menuIsOpen = () => navMenu?.classList.contains('active');
+
+    hamburger?.addEventListener('click', () => setMenu(!menuIsOpen()));
+    navBackdrop?.addEventListener('click', () => setMenu(false));
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && menuIsOpen()) setMenu(false, { returnFocus: true });
+    });
+    // Close the off-canvas menu if the viewport grows past the mobile breakpoint.
+    window.matchMedia('(min-width: 901px)').addEventListener?.('change', (e) => { if (e.matches) setMenu(false); });
+
+    function setActiveLink(id) {
+        navLinks.forEach((link) => {
+            const active = link.dataset.section === id;
+            link.classList.toggle('active', active);
+            if (active) link.setAttribute('aria-current', 'true');
+            else link.removeAttribute('aria-current');
+        });
+    }
+
+    // ---------- SMOOTH IN-PAGE SCROLL ----------
+    function scrollToTarget(target) {
+        const navOffset = navbar ? navbar.offsetHeight : 0;
+        const top = target.getBoundingClientRect().top + window.scrollY - navOffset - 8;
+        window.scrollTo({ top: Math.max(0, top), behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+    }
+
+    document.addEventListener('click', (e) => {
+        const link = e.target.closest('a[href^="#"]');
+        if (!link) return;
+        const id = link.getAttribute('href').slice(1);
+        const target = id ? document.getElementById(id) : null;
+        if (!target) return;
+        e.preventDefault();
+        if (menuIsOpen()) setMenu(false);
+        if (link.classList.contains('nav-link')) setActiveLink(id);
+        scrollToTarget(target);
+        history.replaceState(null, '', `#${id}`);
+        // Move keyboard focus to the section so the next Tab continues from there.
+        if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
+        target.focus({ preventScroll: true });
     });
 
-    function handleScrollUpdates() {
-        const currentScrollY = window.scrollY;
+    document.getElementById('backToTop')?.addEventListener('click', () => {
+        window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+        document.querySelector('.nav-logo')?.focus({ preventScroll: true });
+    });
 
-        // Navbar Shadow
-        navbar.classList.toggle('scrolled', currentScrollY > 50);
+    // ---------- SCROLL-DRIVEN UI (rAF throttled) ----------
+    const backToTop = document.getElementById('backToTop');
+    const scrollProgress = document.getElementById('scrollProgress');
+    const timeline = document.querySelector('.timeline');
+    const timelineProgress = document.getElementById('timelineProgress');
+    let lastScrollY = window.scrollY;
+    let scrollQueued = false;
 
-        // Mobile Navbar Hide
-        if (window.innerWidth <= 768) {
-            navbar.style.transform = (currentScrollY > lastScrollY && currentScrollY > 200)
-                ? 'translateY(-100%)'
-                : 'translateY(0)';
+    function onScroll() {
+        scrollQueued = false;
+        const y = window.scrollY;
+        const max = document.documentElement.scrollHeight - window.innerHeight;
+
+        navbar?.classList.toggle('scrolled', y > 50);
+
+        // On small screens, hide the bar while scrolling down and bring it back on scroll up.
+        if (navbar && window.innerWidth <= 768 && !menuIsOpen()) {
+            navbar.classList.toggle('nav-hidden', y > lastScrollY && y > 200);
         } else {
-            navbar.style.transform = 'translateY(0)';
+            navbar?.classList.remove('nav-hidden');
         }
 
-        // Active Nav Link Update
-        const scrollOffset = currentScrollY + 100;
-        sections.forEach(section => {
-            const top = section.offsetTop;
-            const height = section.offsetHeight;
-            const id = section.getAttribute('id');
+        // Active nav link = last section whose top has passed the navbar.
+        const probe = y + (navbar ? navbar.offsetHeight : 0) + window.innerHeight * 0.25;
+        let current = sections[0]?.id;
+        for (const section of sections) {
+            if (section.offsetTop <= probe) current = section.id;
+        }
+        if (max > 0 && y >= max - 2) current = sections[sections.length - 1]?.id; // bottom of page
+        if (current) setActiveLink(current);
 
-            if (scrollOffset >= top && scrollOffset < top + height) {
-                navLinks.forEach(link => {
-                    link.classList.remove('active');
-                    if (link.getAttribute('data-section') === id) {
-                        link.classList.add('active');
-                    }
-                });
-            }
-        });
+        if (scrollProgress) scrollProgress.style.transform = `scaleX(${max > 0 ? Math.min(1, y / max) : 0})`;
 
-        // Timeline Progress
         if (timeline && timelineProgress) {
             const rect = timeline.getBoundingClientRect();
-            const windowCenter = window.innerHeight / 2;
-            let scrolled = windowCenter - rect.top;
-            let progress = Math.max(0, Math.min(100, (scrolled / rect.height) * 100));
+            const progress = Math.max(0, Math.min(100, ((window.innerHeight / 2 - rect.top) / rect.height) * 100));
             timelineProgress.style.height = `${progress}%`;
         }
 
-        // Back to Top button
-        if(backToTop) backToTop.classList.toggle('visible', currentScrollY > 500);
-
-        lastScrollY = currentScrollY;
-        isScrolling = false;
+        backToTop?.classList.toggle('visible', y > 500);
+        lastScrollY = y;
     }
 
-    // ---------- MOBILE MENU ACTIONS ----------
-    hamburger.addEventListener('click', () => {
-        hamburger.classList.toggle('active');
-        navMenu.classList.toggle('active');
-        document.body.style.overflow = navMenu.classList.contains('active') ? 'hidden' : 'auto';
-    });
-
-    navLinks.forEach(link => {
-        link.addEventListener('click', () => {
-            hamburger.classList.remove('active');
-            navMenu.classList.remove('active');
-            document.body.style.overflow = 'auto';
-        });
-    });
-
-    // ---------- SMOOTH SCROLL ----------
-    document.querySelectorAll('a[href^="#"]').forEach(anchor => {
-        anchor.addEventListener('click', function (e) {
-            e.preventDefault();
-            const target = document.querySelector(this.getAttribute('href'));
-            if (target) target.scrollIntoView({ behavior: 'smooth' });
-        });
-    });
-
-    if(backToTop) {
-        backToTop.addEventListener('click', () => {
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-        });
-    }
+    window.addEventListener('scroll', () => {
+        if (!scrollQueued) {
+            scrollQueued = true;
+            requestAnimationFrame(onScroll);
+        }
+    }, { passive: true });
+    window.addEventListener('resize', onScroll);
+    onScroll();
 
     // ---------- TYPING ANIMATION ----------
     const typedText = document.getElementById('typedText');
@@ -352,170 +340,221 @@ document.addEventListener('DOMContentLoaded', () => {
         'Computer Vision Learner',
         'B.Tech AI @ NIT Rourkela',
         'Deep Learning',
-        'Code Optimizer' 
+        'Code Optimizer',
     ];
-    let roleIndex = 0;
-    let charIndex = 0;
-    let isDeleting = false;
-    let typingSpeed = 80;
-
-    function typeWriter() {
-        if (!typedText) return;
-        const currentRole = roles[roleIndex];
-
-        if (isDeleting) {
-            typedText.textContent = currentRole.substring(0, charIndex - 1);
-            charIndex--;
-            typingSpeed = 40;
-        } else {
-            typedText.textContent = currentRole.substring(0, charIndex + 1);
-            charIndex++;
-            typingSpeed = 80;
-        }
-
-        if (!isDeleting && charIndex === currentRole.length) {
-            typingSpeed = 2000;
-            isDeleting = true;
-        } else if (isDeleting && charIndex === 0) {
-            isDeleting = false;
-            roleIndex = (roleIndex + 1) % roles.length;
-            typingSpeed = 300;
-        }
-
-        setTimeout(typeWriter, typingSpeed);
+    if (typedText && !prefersReducedMotion()) {
+        let roleIndex = 0;
+        let charIndex = roles[0].length;
+        let deleting = true;
+        const tick = () => {
+            const role = roles[roleIndex];
+            charIndex += deleting ? -1 : 1;
+            typedText.textContent = role.substring(0, charIndex);
+            let delay = deleting ? 40 : 80;
+            if (!deleting && charIndex === role.length) {
+                delay = 2000;
+                deleting = true;
+            } else if (deleting && charIndex === 0) {
+                deleting = false;
+                roleIndex = (roleIndex + 1) % roles.length;
+                delay = 300;
+            }
+            setTimeout(tick, delay);
+        };
+        setTimeout(tick, 2000); // show the first role in full before cycling
     }
-    typeWriter();
 
-    // ---------- SCROLL ANIMATIONS (Intersection Observer) ----------
-    function initAnimations() {
-        const observer = new IntersectionObserver((entries) => {
-            entries.forEach(entry => {
-                if (entry.isIntersecting) {
-                    entry.target.classList.add('animated');
-
-                    if (entry.target.closest('.hero-stats')) {
-                        animateCounters();
-                    }
-
-                    if (entry.target.classList.contains('skill-card')) {
-                        const bar = entry.target.querySelector('.skill-progress');
-                        if (bar) setTimeout(() => bar.style.width = bar.getAttribute('data-progress') + '%', 200);
-                    }
-
-                    if (entry.target.classList.contains('learning-card') || entry.target.classList.contains('shine-wrapper')) {
-                        const fill = entry.target.querySelector('.learning-fill');
-                        if (fill) setTimeout(() => fill.style.width = fill.getAttribute('data-width') + '%', 300);
-                    }
-
-                    observer.unobserve(entry.target);
-                }
-            });
-        }, { threshold: 0.15, rootMargin: '0px 0px -50px 0px' });
-
-        document.querySelectorAll('.animate-on-scroll').forEach(el => observer.observe(el));
+    // ---------- ENTRANCE ANIMATIONS, COUNTERS & PROGRESS BARS ----------
+    function fillBars(scope) {
+        scope.querySelectorAll('.skill-progress').forEach((bar) => { bar.style.width = `${bar.dataset.progress}%`; });
+        scope.querySelectorAll('.learning-fill').forEach((fill) => { fill.style.width = `${fill.dataset.width}%`; });
     }
 
     function animateCounters() {
-        document.querySelectorAll('.stat-number').forEach(counter => {
-            const target = parseInt(counter.getAttribute('data-count'));
-            const duration = 2000;
-            let startTimestamp = null;
-
-            const step = (timestamp) => {
-                if (!startTimestamp) startTimestamp = timestamp;
-                const progress = Math.min((timestamp - startTimestamp) / duration, 1);
-                counter.textContent = Math.floor(progress * target);
-                if (progress < 1) window.requestAnimationFrame(step);
+        document.querySelectorAll('.stat-number').forEach((counter) => {
+            const target = parseInt(counter.dataset.count, 10);
+            if (Number.isNaN(target) || prefersReducedMotion()) return; // already shows the final value
+            const duration = 1600;
+            let start = null;
+            const step = (ts) => {
+                if (start === null) start = ts;
+                const p = Math.min((ts - start) / duration, 1);
+                const eased = 1 - Math.pow(1 - p, 3);
+                counter.textContent = String(Math.round(eased * target));
+                if (p < 1) requestAnimationFrame(step);
             };
-            window.requestAnimationFrame(step);
+            counter.textContent = '0';
+            requestAnimationFrame(step);
         });
     }
 
-    // ---------- SKILLS TABS ----------
-    const skillTabs = document.querySelectorAll('.skill-tab');
-    const skillGrids = document.querySelectorAll('.skills-grid');
-
-    skillTabs.forEach(tab => {
-        tab.addEventListener('click', () => {
-            const targetTab = tab.getAttribute('data-tab');
-
-            skillTabs.forEach(t => t.classList.remove('active'));
-            tab.classList.add('active');
-
-            skillGrids.forEach(grid => {
-                grid.classList.remove('active');
-                if (grid.id === targetTab) {
-                    grid.classList.add('active');
-                    grid.querySelectorAll('.skill-progress').forEach(bar => {
-                        bar.style.width = '0';
-                        setTimeout(() => bar.style.width = bar.getAttribute('data-progress') + '%', 100);
-                    });
-                }
+    const animated = document.querySelectorAll('.animate-on-scroll, .skills-grid');
+    if ('IntersectionObserver' in window) {
+        const observer = new IntersectionObserver((entries) => {
+            entries.forEach((entry) => {
+                if (!entry.isIntersecting) return;
+                const el = entry.target;
+                el.classList.add('animated');
+                if (el.classList.contains('hero-stats')) animateCounters();
+                fillBars(el);
+                observer.unobserve(el);
             });
+        }, { threshold: 0.12, rootMargin: '0px 0px -40px 0px' });
+        animated.forEach((el) => observer.observe(el));
+    } else {
+        animated.forEach((el) => { el.classList.add('animated'); fillBars(el); });
+    }
+
+    // ---------- SKILLS TABS (WAI-ARIA tabs pattern) ----------
+    const skillTabs = [...document.querySelectorAll('.skill-tab')];
+
+    function selectTab(tab, focus = false) {
+        skillTabs.forEach((t) => {
+            const selected = t === tab;
+            t.classList.toggle('active', selected);
+            t.setAttribute('aria-selected', String(selected));
+            t.tabIndex = selected ? 0 : -1;
+            const panel = document.getElementById(t.getAttribute('aria-controls'));
+            if (!panel) return;
+            panel.hidden = !selected;
+            panel.classList.toggle('active', selected);
+            if (selected) {
+                panel.querySelectorAll('.skill-progress').forEach((bar) => { bar.style.width = '0'; });
+                requestAnimationFrame(() => requestAnimationFrame(() => fillBars(panel)));
+            }
+        });
+        if (focus) tab.focus();
+    }
+
+    skillTabs.forEach((tab, i) => {
+        tab.addEventListener('click', () => selectTab(tab));
+        tab.addEventListener('keydown', (e) => {
+            const keys = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: skillTabs.length - 1 };
+            if (!(e.key in keys)) return;
+            e.preventDefault();
+            selectTab(skillTabs[(keys[e.key] + skillTabs.length) % skillTabs.length], true);
         });
     });
 
+    // ---------- PROJECT FILTERS ----------
+    const filterButtons = [...document.querySelectorAll('.filter-btn')];
+    const projectCards = [...document.querySelectorAll('.project-card')];
+    const projectCount = document.getElementById('projectCount');
+
+    filterButtons.forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const filter = btn.dataset.filter;
+            filterButtons.forEach((b) => {
+                const on = b === btn;
+                b.classList.toggle('active', on);
+                b.setAttribute('aria-pressed', String(on));
+            });
+            let shown = 0;
+            projectCards.forEach((card) => {
+                const match = filter === 'all' || card.dataset.category.split(' ').includes(filter);
+                card.hidden = !match;
+                if (match) {
+                    shown++;
+                    card.classList.add('animated');
+                }
+            });
+            if (projectCount) projectCount.textContent = `Showing ${shown} project${shown === 1 ? '' : 's'}`;
+        });
+    });
+
+    // ---------- COPY EMAIL ----------
+    const copyBtn = document.getElementById('copyEmail');
+    copyBtn?.addEventListener('click', async () => {
+        const email = copyBtn.dataset.email;
+        const label = copyBtn.querySelector('.copy-btn-label');
+        let ok = false;
+        try {
+            await navigator.clipboard.writeText(email);
+            ok = true;
+        } catch {
+            // Fallback for browsers/contexts without the async clipboard API.
+            const ta = document.createElement('textarea');
+            ta.value = email;
+            ta.setAttribute('readonly', '');
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            try { ok = document.execCommand('copy'); } catch { ok = false; }
+            ta.remove();
+        }
+        copyBtn.classList.toggle('copied', ok);
+        if (label) label.textContent = ok ? 'Copied!' : 'Copy failed';
+        copyBtn.setAttribute('aria-label', ok ? 'Email address copied' : 'Copy failed, select the address instead');
+        setTimeout(() => {
+            copyBtn.classList.remove('copied');
+            if (label) label.textContent = 'Copy';
+            copyBtn.setAttribute('aria-label', 'Copy email address');
+        }, 2000);
+    });
+
     // ---------- CONTACT FORM ----------
+    // With a Formspree ID (data-formspree-id on the form) messages are posted there.
+    // Without one, the visitor's email app opens with the message pre-filled.
     const contactForm = document.getElementById('contactForm');
     const formStatus = document.getElementById('formStatus');
+    let statusTimer;
 
-    if(contactForm) {
-        contactForm.addEventListener('submit', async (e) => {
-            e.preventDefault();
-
-            const name = document.getElementById('name').value.trim();
-            const email = document.getElementById('email').value.trim();
-            const subject = document.getElementById('subject').value.trim();
-            const message = document.getElementById('message').value.trim();
-
-            if (!name || !email || !subject || !message) {
-                formStatus.textContent = 'Please fill in all fields.';
-                formStatus.className = 'form-status error';
-                return;
-            }
-
-            const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-            if (!emailRegex.test(email)) {
-                formStatus.textContent = 'Please enter a valid email address.';
-                formStatus.className = 'form-status error';
-                return;
-            }
-
-            const submitBtn = contactForm.querySelector('.btn-submit');
-            submitBtn.innerHTML = '<span>Sending...</span><i class="fas fa-spinner fa-spin"></i>';
-            submitBtn.disabled = true;
-
-            try {
-                const response = await fetch(contactForm.action, {
-                    method: 'POST',
-                    body: new FormData(contactForm),
-                    headers: { 'Accept': 'application/json' }
-                });
-
-                if (response.ok) {
-                    formStatus.textContent = '✅ Message sent successfully! I\'ll get back to you soon.';
-                    formStatus.className = 'form-status success';
-                    contactForm.reset();
-                } else {
-                    throw new Error('Failed to send message');
-                }
-            } catch (error) {
-                formStatus.textContent = '❌ Oops! There was a problem submitting your form.';
-                formStatus.className = 'form-status error';
-            } finally {
-                submitBtn.innerHTML = '<span>Send Message</span><i class="fas fa-paper-plane"></i>';
-                submitBtn.disabled = false;
-
-                setTimeout(() => {
-                    formStatus.textContent = '';
-                    formStatus.className = 'form-status';
-                }, 5000);
-            }
-        });
+    function showStatus(text, type) {
+        clearTimeout(statusTimer);
+        formStatus.textContent = text;
+        formStatus.className = `form-status ${type}`;
+        statusTimer = setTimeout(() => {
+            formStatus.textContent = '';
+            formStatus.className = 'form-status';
+        }, 8000);
     }
 
-    // Init if no loader
-    if(!document.getElementById('loader')) {
-        initAnimations();
-    }
-});
+    contactForm?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const fields = ['name', 'email', 'subject', 'message'].map((id) => document.getElementById(id));
+        const values = Object.fromEntries(fields.map((f) => [f.id, f.value.trim()]));
+        const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.email);
+
+        fields.forEach((f) => f.setAttribute('aria-invalid', String(!values[f.id] || (f.id === 'email' && !emailOk))));
+        const firstInvalid = fields.find((f) => f.getAttribute('aria-invalid') === 'true');
+        if (firstInvalid) {
+            showStatus(values.email && !emailOk ? 'Please enter a valid email address.' : 'Please fill in all fields.', 'error');
+            firstInvalid.focus();
+            return;
+        }
+
+        const formspreeId = contactForm.dataset.formspreeId;
+        if (!formspreeId) {
+            const to = contactForm.getAttribute('action').replace(/^mailto:/, '');
+            const body = `${values.message}\n\n— ${values.name} (${values.email})`;
+            window.location.href = `mailto:${to}?subject=${encodeURIComponent(values.subject)}&body=${encodeURIComponent(body)}`;
+            showStatus('Opening your email app… If nothing happens, email me directly at the address on the left.', 'success');
+            return;
+        }
+
+        const submitBtn = contactForm.querySelector('.btn-submit');
+        const original = submitBtn.innerHTML;
+        submitBtn.innerHTML = '<span>Sending...</span><i class="fas fa-spinner fa-spin" aria-hidden="true"></i>';
+        submitBtn.disabled = true;
+        try {
+            const response = await fetch(`https://formspree.io/f/${encodeURIComponent(formspreeId)}`, {
+                method: 'POST',
+                body: new FormData(contactForm),
+                headers: { Accept: 'application/json' },
+            });
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            showStatus("Message sent successfully! I'll get back to you soon.", 'success');
+            contactForm.reset();
+        } catch {
+            showStatus('Oops! There was a problem sending your message. Please email me directly instead.', 'error');
+        } finally {
+            submitBtn.innerHTML = original;
+            submitBtn.disabled = false;
+        }
+    });
+
+    // ---------- FOOTER YEAR ----------
+    const year = document.getElementById('year');
+    if (year) year.textContent = String(new Date().getFullYear());
+})();

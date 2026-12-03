@@ -7,7 +7,9 @@
 
 A modern, highly interactive personal portfolio website built to showcase my projects, skills, and learning journey as an aspiring AI Architect and B.Tech AI student at NIT Rourkela. 
 
-**[🔗 View Live Portfolio](https://your-domain-or-github-pages-link.com)** ---
+Open `index.html` in a browser, or run `npm run serve` (http://127.0.0.1:5178).
+
+
 
 ## ✨ Key Features
 

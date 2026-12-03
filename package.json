@@ -1,0 +1,21 @@
+{
+  "name": "omm-prakash-portfolio",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Personal portfolio of Omm Prakash Padhiary (static HTML/CSS/JS).",
+  "scripts": {
+    "validate:html": "html-validate index.html",
+    "check:links": "node tests/check-links.mjs",
+    "test:smoke": "node tests/smoke.mjs",
+    "test": "npm run validate:html && npm run check:links && npm run test:smoke",
+    "serve": "node tests/serve.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/omm-prakash18/Portfolio.git"
+  },
+  "devDependencies": {
+    "html-validate": "^11.25.0",
+    "playwright-core": "^1.65.2"
+  }
+}
